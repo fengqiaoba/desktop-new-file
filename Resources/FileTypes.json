@@ -1,0 +1,21 @@
+[
+  {"id":"txt","name":"TXT","extension":"txt","baseName":"新建文本文件","symbol":"doc.plaintext"},
+  {"id":"rtf","name":"RTF","extension":"rtf","baseName":"新建富文本","symbol":"doc.richtext"},
+  {"id":"doc","name":"DOC","extension":"doc","baseName":"新建 Word 文档","symbol":"doc.text"},
+  {"id":"ai","name":"Adobe Illustrator","extension":"ai","baseName":"新建 Illustrator 文档","symbol":"pencil.and.outline"},
+  {"id":"docx","name":"DOCX","extension":"docx","baseName":"新建 Word 文档","symbol":"doc.text"},
+  {"id":"dps","name":"WPS DPS","extension":"dps","baseName":"新建 WPS 演示","symbol":"rectangle.on.rectangle.angled"},
+  {"id":"et","name":"WPS ET","extension":"et","baseName":"新建 WPS 表格","symbol":"tablecells"},
+  {"id":"md","name":"Markdown","extension":"md","baseName":"新建 Markdown","symbol":"text.document"},
+  {"id":"plist","name":"Plist","extension":"plist","baseName":"新建属性列表","symbol":"list.bullet.rectangle"},
+  {"id":"ppt","name":"PPT","extension":"ppt","baseName":"新建 PowerPoint 演示","symbol":"rectangle.on.rectangle.angled"},
+  {"id":"pptx","name":"PPTX","extension":"pptx","baseName":"新建 PowerPoint 演示","symbol":"rectangle.on.rectangle.angled"},
+  {"id":"psd","name":"Adobe Photoshop","extension":"psd","baseName":"新建 Photoshop 文档","symbol":"photo.artframe"},
+  {"id":"py","name":"Python","extension":"py","baseName":"新建 Python 脚本","symbol":"chevron.left.forwardslash.chevron.right"},
+  {"id":"rb","name":"Ruby","extension":"rb","baseName":"新建 Ruby 脚本","symbol":"chevron.left.forwardslash.chevron.right"},
+  {"id":"sh","name":"Shell","extension":"sh","baseName":"新建 Shell 脚本","symbol":"terminal"},
+  {"id":"wps","name":"WPS","extension":"wps","baseName":"新建 WPS 文档","symbol":"doc.text"},
+  {"id":"xls","name":"XLS","extension":"xls","baseName":"新建 Excel 表格","symbol":"tablecells"},
+  {"id":"xlsx","name":"XLSX","extension":"xlsx","baseName":"新建 Excel 表格","symbol":"tablecells"},
+  {"id":"xml","name":"XML","extension":"xml","baseName":"新建 XML","symbol":"chevron.left.forwardslash.chevron.right"}
+]

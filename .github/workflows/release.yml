@@ -1,0 +1,72 @@
+name: Release macOS App
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build and verify app bundle
+        run: |
+          chmod +x Scripts/build.sh Scripts/package.sh
+          ./Scripts/build.sh
+
+      - name: Package zip artifact
+        id: pkg
+        run: |
+          ZIP_PATH="$(./Scripts/package.sh)"
+          echo "zip_path=${ZIP_PATH}" >> "$GITHUB_OUTPUT"
+          ls -lh "${ZIP_PATH}"
+
+      - name: Verify version matches tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Configuration/App-Info.plist)"
+          EXT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Configuration/Extension-Info.plist)"
+          if [ "${APP_VERSION}" != "${EXT_VERSION}" ]; then
+            echo "Error: App version (${APP_VERSION}) != Extension version (${EXT_VERSION})" >&2
+            exit 1
+          fi
+          if [ "${TAG_VERSION}" != "${APP_VERSION}" ]; then
+            echo "Error: Tag version (${TAG_VERSION}) != Plist version (${APP_VERSION})" >&2
+            exit 1
+          fi
+
+      - name: Extract release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          awk -v ver="${TAG_VERSION}" '
+            $0 ~ "^## \\[" ver "\\]" { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "Release ${GITHUB_REF_NAME}" > release-notes.md
+          fi
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PRERELEASE_FLAG=""
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "${GITHUB_REF_NAME}" \
+            "${{ steps.pkg.outputs.zip_path }}" \
+            --title "${GITHUB_REF_NAME}" \
+            --notes-file release-notes.md \
+            ${PRERELEASE_FLAG}

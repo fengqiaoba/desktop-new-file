@@ -1,0 +1,26 @@
+# macOS & Finder
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Build & Release Artifacts
+build/
+dist/
+*.app/
+*.app.backup/
+*.zip
+*.dmg
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Local-only AI & runtime files
+.runtime/
+.env.local
+AGENTS.md
+SPEC.md

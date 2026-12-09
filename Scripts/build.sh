@@ -48,6 +48,17 @@ cp "$PROJECT_DIR/Configuration/Extension-Info.plist" "$EXT_DIR/Contents/Info.pli
 cp "$PROJECT_DIR/Resources/FileTypes.json" "$APP_DIR/Contents/Resources/FileTypes.json"
 cp "$PROJECT_DIR/Resources/FileTypes.json" "$EXT_DIR/Contents/Resources/FileTypes.json"
 
+for asset in AppIcon.icns AppLogo.png MenuIcon.png; do
+  if [[ -f "$PROJECT_DIR/Resources/$asset" ]]; then
+    cp "$PROJECT_DIR/Resources/$asset" "$APP_DIR/Contents/Resources/$asset"
+  fi
+done
+for asset in AppIcon.icns MenuIcon.png; do
+  if [[ -f "$PROJECT_DIR/Resources/$asset" ]]; then
+    cp "$PROJECT_DIR/Resources/$asset" "$EXT_DIR/Contents/Resources/$asset"
+  fi
+done
+
 xcrun swiftc \
   -O -whole-module-optimization -parse-as-library \
   -module-name DesktopNewFile \
@@ -71,6 +82,10 @@ codesign --verify --deep --strict "$APP_DIR"
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
 ditto "$APP_DIR" "$BUILD_DIR/$APP_NAME"
+
+# 避免 agents/build/ 中的开发构建包被 LaunchServices 抢占默认处理器或重复注册扩展
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+  -u "$BUILD_DIR/$APP_NAME" >/dev/null 2>&1 || true
 
 if [[ -n "$OUTPUT_DIR" ]]; then
   mkdir -p "$OUTPUT_DIR"

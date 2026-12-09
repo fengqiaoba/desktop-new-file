@@ -1,16 +1,27 @@
 #import <AppKit/AppKit.h>
 #import <FinderSync/FinderSync.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <os/log.h>
 #import <pwd.h>
 #import <string.h>
 #import <unistd.h>
 
 extern int NSExtensionMain(int argc, const char *argv[]);
 
+static os_log_t DNFLog(void) {
+    static os_log_t logger;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        logger = os_log_create("com.fengqiao.desktopnewfile.finder", "FinderSync");
+    });
+    return logger;
+}
+
 @interface FinderSync : FIFinderSync
 @property(nonatomic, copy) NSArray<NSDictionary *> *fileTypes;
 @property(nonatomic, copy) NSSet<NSString *> *enabledTypeIDsCache;
 @property(nonatomic, copy) NSDictionary<NSString *, NSData *> *fileTypeIconData;
+@property(nonatomic, copy) NSData *rootIconData;
 @end
 
 int main(int argc, const char *argv[]) {
@@ -40,8 +51,13 @@ int main(int argc, const char *argv[]) {
     if (self) {
         self.fileTypes = [self loadFileTypes];
         self.fileTypeIconData = [self loadFileTypeIconData];
+        self.rootIconData = [self loadRootIconData];
         [self reloadMenuCache];
-        [FIFinderSyncController defaultController].directoryURLs = [NSSet setWithObject:[self homeURL]];
+
+        NSURL *rootURL = [NSURL fileURLWithPath:@"/" isDirectory:YES];
+        [FIFinderSyncController defaultController].directoryURLs = [NSSet setWithObject:rootURL];
+        os_log_info(DNFLog(), "FinderSync initialized, monitoring directoryURLs=%{public}@", [FIFinderSyncController defaultController].directoryURLs);
+
         [[NSDistributedNotificationCenter defaultCenter]
             addObserver:self
                selector:@selector(settingsDidChange:)
@@ -53,6 +69,10 @@ int main(int argc, const char *argv[]) {
 
 - (void)dealloc {
     [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)beginObservingDirectoryAtURL:(NSURL *)url {
+    os_log_info(DNFLog(), "beginObservingDirectoryAtURL: %{public}@", url.path);
 }
 
 - (NSURL *)homeURL {
@@ -72,6 +92,23 @@ int main(int argc, const char *argv[]) {
     NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
     id value = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     return [value isKindOfClass:NSArray.class] ? value : @[];
+}
+
+- (NSData *)loadRootIconData {
+    NSURL *url = [[NSBundle bundleForClass:self.class] URLForResource:@"MenuIcon" withExtension:@"png"];
+    return url ? [NSData dataWithContentsOfURL:url] : nil;
+}
+
+- (NSImage *)makeRootIconWithSize:(CGFloat)points {
+    if (self.rootIconData) {
+        NSImage *img = [[NSImage alloc] initWithData:self.rootIconData];
+        if (img) {
+            img.size = NSMakeSize(points, points);
+            img.template = NO;
+            return img;
+        }
+    }
+    return [NSImage imageWithSystemSymbolName:@"doc.badge.plus" accessibilityDescription:@"新建文件"];
 }
 
 - (NSDictionary<NSString *, NSData *> *)loadFileTypeIconData {
@@ -119,10 +156,7 @@ int main(int argc, const char *argv[]) {
     self.enabledTypeIDsCache = [self loadEnabledTypeIDs];
 }
 
-- (NSMenu *)buildMenu {
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"桌面右键新建文件工具"];
-    NSMenuItem *root = [[NSMenuItem alloc] initWithTitle:@"新建文件" action:nil keyEquivalent:@""];
-    root.image = [NSImage imageWithSystemSymbolName:@"doc.badge.plus" accessibilityDescription:@"新建文件"];
+- (NSMenu *)buildTypeSubmenu {
     NSMenu *submenu = [[NSMenu alloc] initWithTitle:@"新建文件"];
 
     for (NSDictionary *type in self.fileTypes) {
@@ -134,7 +168,11 @@ int main(int argc, const char *argv[]) {
         item.target = self;
         item.representedObject = typeID;
         NSData *iconData = self.fileTypeIconData[typeID];
-        item.image = iconData ? [[NSImage alloc] initWithData:iconData] : nil;
+        if (iconData) {
+            NSImage *icon = [[NSImage alloc] initWithData:iconData];
+            icon.size = NSMakeSize(16, 16);
+            item.image = icon;
+        }
         [submenu addItem:item];
     }
 
@@ -144,16 +182,41 @@ int main(int argc, const char *argv[]) {
         [submenu addItem:empty];
     }
 
-    root.submenu = submenu;
+    return submenu;
+}
+
+- (NSMenu *)buildContextMenu {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"桌面右键新建文件工具"];
+    NSMenuItem *root = [[NSMenuItem alloc] initWithTitle:@"新建文件" action:nil keyEquivalent:@""];
+    root.image = [self makeRootIconWithSize:16.0];
+    root.submenu = [self buildTypeSubmenu];
     [menu addItem:root];
     return menu;
 }
 
+- (NSString *)toolbarItemName {
+    return @"新建文件";
+}
+
+- (NSString *)toolbarItemToolTip {
+    return @"在当前目录快速新建常用文件";
+}
+
+- (NSImage *)toolbarItemImage {
+    return [self makeRootIconWithSize:18.0];
+}
+
 - (NSMenu *)menuForMenuKind:(FIMenuKind)menuKind {
-    if (menuKind != FIMenuKindContextualMenuForContainer && menuKind != FIMenuKindContextualMenuForItems) return nil;
-    // Finder requires a fresh menu instance for each callback. The expensive
-    // settings and icon work is cached, so this only allocates the menu items.
-    return [self buildMenu];
+    os_log_info(DNFLog(), "menuForMenuKind: %ld target=%{public}@", (long)menuKind, [FIFinderSyncController defaultController].targetedURL.path);
+    if (menuKind == FIMenuKindToolbarItemMenu) {
+        return [self buildTypeSubmenu];
+    }
+    if (menuKind == FIMenuKindContextualMenuForContainer || menuKind == FIMenuKindContextualMenuForItems) {
+        // Finder requires a fresh menu instance for each callback. The expensive
+        // settings and icon work is cached, so this only allocates the menu items.
+        return [self buildContextMenu];
+    }
+    return nil;
 }
 
 - (void)createFile:(NSMenuItem *)sender {
@@ -168,7 +231,13 @@ int main(int argc, const char *argv[]) {
     }
     if (!typeID) return;
 
-    NSURL *directory = [self desktopURL];
+    NSURL *directory = [FIFinderSyncController defaultController].targetedURL;
+    if (!directory || !directory.isFileURL) {
+        directory = [self desktopURL];
+    }
+
+    os_log_info(DNFLog(), "createFile: type=%{public}@ dir=%{public}@", typeID, directory.path);
+
     NSURLComponents *components = [[NSURLComponents alloc] init];
     components.scheme = @"desktopnewfile";
     components.host = @"create";

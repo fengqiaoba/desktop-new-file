@@ -31,6 +31,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let appIconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let appIcon = NSImage(contentsOf: appIconURL) {
+            NSApp.applicationIconImage = appIcon
+        }
         configureStatusItem()
         if let startupPickerDirectory {
             handledActionURL = true
@@ -39,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             }
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             guard let self, !self.handledActionURL else { return }
             self.showWindow()
         }
@@ -76,7 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         }
 
         guard url.host == "create", let typeID = values["type"] else { return }
+        createFile(typeID: typeID, in: directory)
+    }
 
+    private func createFile(typeID: String, in directory: URL) {
         do {
             let created = try creator.create(
                 typeID: typeID,
@@ -90,7 +97,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         } catch {
             showError(error)
         }
-
     }
 
     private func showTypePicker(in directory: URL) {
@@ -172,14 +178,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     @objc private func createFromPicker(_ sender: NSButton) {
         guard let typeID = sender.identifier?.rawValue,
               let directory = pendingPickerDirectory else { return }
-        do {
-            let created = try creator.create(typeID: typeID, in: directory, types: types)
-            settings = SharedData.loadSettings(types: types)
-            if settings.openAfterCreation { NSWorkspace.shared.open(created) }
-            pickerPanel?.close()
-        } catch {
-            showError(error)
-        }
+        createFile(typeID: typeID, in: directory)
+        pickerPanel?.close()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -192,27 +192,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         }
     }
 
+    private func loadMenuBarIcon() -> NSImage? {
+        if let url = Bundle.main.url(forResource: "MenuIcon", withExtension: "png"),
+           let image = NSImage(contentsOf: url) {
+            image.size = NSSize(width: 18, height: 18)
+            image.isTemplate = false
+            return image
+        }
+        let fallback = NSImage(
+            systemSymbolName: "doc.badge.plus",
+            accessibilityDescription: "桌面右键新建文件工具"
+        )
+        fallback?.isTemplate = true
+        return fallback
+    }
+
     private func configureStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = NSImage(
-                systemSymbolName: "doc.badge.plus",
-                accessibilityDescription: "桌面右键新建文件工具"
-            )
-            button.image?.isTemplate = true
+            button.image = loadMenuBarIcon()
             button.toolTip = "桌面右键新建文件工具"
         }
+        statusItem = item
+        rebuildStatusMenu()
+    }
 
+    private func rebuildStatusMenu() {
         let menu = NSMenu(title: "桌面右键新建文件工具")
-        let settingsItem = NSMenuItem(title: "打开设置…", action: #selector(openSettingsFromStatusItem), keyEquivalent: "")
+
+        let quickCreateItem = NSMenuItem(title: "在桌面新建文件", action: nil, keyEquivalent: "")
+        let quickSubmenu = NSMenu(title: "在桌面新建文件")
+        let enabledSet = Set(settings.enabledTypeIDs)
+        for type in types where enabledSet.contains(type.id) {
+            let item = NSMenuItem(title: type.name, action: #selector(createOnDesktopFromStatusItem(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = type.id
+            if let utType = UTType(filenameExtension: type.extension) {
+                let icon = NSWorkspace.shared.icon(for: utType)
+                icon.size = NSSize(width: 16, height: 16)
+                item.image = icon
+            }
+            quickSubmenu.addItem(item)
+        }
+        if quickSubmenu.numberOfItems == 0 {
+            let empty = NSMenuItem(title: "没有启用的文件类型", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            quickSubmenu.addItem(empty)
+        }
+        quickCreateItem.submenu = quickSubmenu
+        menu.addItem(quickCreateItem)
+
+        menu.addItem(.separator())
+
+        let settingsItem = NSMenuItem(title: "打开设置…", action: #selector(openSettingsFromStatusItem), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
+
+        let refreshItem = NSMenuItem(title: "刷新 Finder 扩展（重启访达）", action: #selector(refreshFinderExtension), keyEquivalent: "")
+        refreshItem.target = self
+        menu.addItem(refreshItem)
+
         menu.addItem(.separator())
+
         let quitItem = NSMenuItem(title: "退出桌面右键新建文件工具", action: #selector(quitFromStatusItem), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
-        item.menu = menu
-        statusItem = item
+
+        statusItem?.menu = menu
+    }
+
+    @objc private func createOnDesktopFromStatusItem(_ sender: NSMenuItem) {
+        guard let typeID = sender.representedObject as? String else { return }
+        let desktop = SharedData.userHomeDirectory.appendingPathComponent("Desktop", isDirectory: true)
+        createFile(typeID: typeID, in: desktop)
     }
 
     @objc private func openSettingsFromStatusItem() {
@@ -221,6 +273,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
 
     @objc private func quitFromStatusItem() {
         NSApp.terminate(nil)
+    }
+
+    @objc private func refreshFinderExtension() {
+        let appPath = Bundle.main.bundlePath
+        let extPath = (appPath as NSString).appendingPathComponent("Contents/PlugIns/桌面右键新建文件工具.appex")
+        let extBundleID = "com.fengqiao.desktopnewfile.finder"
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.runTool("/usr/bin/pluginkit", arguments: ["-e", "ignore", "-i", extBundleID])
+            self?.runTool("/usr/bin/pluginkit", arguments: ["-a", extPath])
+            self?.runTool("/usr/bin/pluginkit", arguments: ["-e", "use", "-i", extBundleID])
+            self?.runTool("/usr/bin/pkill", arguments: ["-x", "DesktopNewFileFinder"])
+            self?.runTool("/usr/bin/killall", arguments: ["Finder"])
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.updateExtensionStatus()
+            }
+        }
+    }
+
+    private func runTool(_ launchPath: String, arguments: [String]) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: launchPath)
+        process.arguments = arguments
+        process.standardOutput = Pipe()
+        process.standardError = Pipe()
+        try? process.run()
+        process.waitUntilExit()
     }
 
     private func showError(_ error: Error) {
@@ -261,15 +341,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         window.contentView = root
 
         let title = NSTextField(labelWithString: "桌面右键新建文件工具")
-        title.font = .systemFont(ofSize: 28, weight: .bold)
-        let subtitle = NSTextField(labelWithString: "选择要显示在桌面右键菜单中的文件类型")
+        title.font = .systemFont(ofSize: 26, weight: .bold)
+        let subtitle = NSTextField(labelWithString: "选择要显示在右键菜单与菜单栏中的文件类型")
         subtitle.font = .systemFont(ofSize: 13)
         subtitle.textColor = .secondaryLabelColor
 
-        let header = NSStackView(views: [title, subtitle])
-        header.orientation = .vertical
-        header.alignment = .leading
-        header.spacing = 5
+        let titleStack = NSStackView(views: [title, subtitle])
+        titleStack.orientation = .vertical
+        titleStack.alignment = .leading
+        titleStack.spacing = 4
+
+        let header: NSStackView
+        if let logoURL = Bundle.main.url(forResource: "AppLogo", withExtension: "png"),
+           let logoImage = NSImage(contentsOf: logoURL) {
+            let logoView = NSImageView(image: logoImage)
+            logoView.imageScaling = .scaleProportionallyUpOrDown
+            logoView.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                logoView.widthAnchor.constraint(equalToConstant: 54),
+                logoView.heightAnchor.constraint(equalToConstant: 54)
+            ])
+            header = NSStackView(views: [logoView, titleStack])
+            header.orientation = .horizontal
+            header.alignment = .centerY
+            header.spacing = 14
+        } else {
+            header = titleStack
+        }
 
         let statusCard = NSVisualEffectView()
         statusCard.material = .contentBackground
@@ -285,13 +383,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         statusLabel.font = .systemFont(ofSize: 13, weight: .medium)
         extensionStatusLabel = statusLabel
 
+        let refreshButton = NSButton(title: "刷新扩展", target: self, action: #selector(refreshFinderExtension))
+        refreshButton.bezelStyle = .rounded
+
         let extensionButton = NSButton(title: "扩展设置…", target: self, action: #selector(openExtensionSettings))
         extensionButton.bezelStyle = .rounded
 
-        let statusRow = NSStackView(views: [statusIcon, statusLabel, NSView(), extensionButton])
+        let statusRow = NSStackView(views: [statusIcon, statusLabel, NSView(), refreshButton, extensionButton])
         statusRow.orientation = .horizontal
         statusRow.alignment = .centerY
-        statusRow.spacing = 10
+        statusRow.spacing = 8
         statusRow.translatesAutoresizingMaskIntoConstraints = false
         statusCard.addSubview(statusRow)
         NSLayoutConstraint.activate([
@@ -339,7 +440,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         openToggle.state = settings.openAfterCreation ? .on : .off
         openToggle.font = .systemFont(ofSize: 13)
 
-        let hint = NSTextField(wrappingLabelWithString: "提示：首次使用请点“扩展设置…”，在“Finder”下启用“桌面右键新建文件工具”。右键桌面空白处即可看到“新建文件”。")
+        let hint = NSTextField(wrappingLabelWithString: "提示：若开启了 iCloud 桌面同步导致右键菜单被系统限制，可直接点击顶部菜单栏图标 →「在桌面新建文件」，或点「刷新扩展」重启访达。")
         hint.textColor = .secondaryLabelColor
         hint.font = .systemFont(ofSize: 12)
 
@@ -356,11 +457,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             root.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 52),
+            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 48),
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 28),
             header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -28),
 
-            statusCard.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 20),
+            statusCard.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 18),
             statusCard.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 28),
             statusCard.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -28),
 
@@ -419,6 +520,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     private func persistSettings() {
         do {
             try SharedData.saveSettings(settings)
+            rebuildStatusMenu()
             DistributedNotificationCenter.default().post(name: .init("DesktopNewFileSettingsChanged"), object: nil)
         } catch {
             showError(error)
